@@ -894,7 +894,7 @@ fn DevEP2_IN_Deal(l: u8) {
 fn DevEP3_IN_Deal(l: u8) {
     unsafe {
         let usb = peripherals::USB::steal();
-        usb.uep3_t_len().write(|w| w.bits(l));
+        usb.uep3_t_len__r8_uh_tx_len().write(|w| w.bits(l));
         usb.uep3_ctrl__r8_uh_tx_ctrl().modify(|r, w| {
             w.bits((r.bits() & !MASK_UEP_T_RES) | UEP_T_RES_ACK)
         });
