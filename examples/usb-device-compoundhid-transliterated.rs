@@ -93,7 +93,7 @@ struct EPBuffer<const N: usize>([u8; N]);
 static mut EP0_Databuf: EPBuffer<{64 + 64 + 64}> = EPBuffer([0; 64 + 64 + 64]); //ep0_out(64)+ep0_in(64)+ep0_setup(64)
 static mut EP1_Databuf: EPBuffer<{64 + 64}> = EPBuffer([0; 64 + 64]); //ep1_out(64)+ep1_in(64)
 static mut EP2_Databuf: EPBuffer<{64 + 64}> = EPBuffer([0; 64 + 64]); //ep2_out(64)+ep2_in(64)
-static EP3_Databuf: EPBuffer<{64 + 64}> = EPBuffer([0; 64 + 64]); //ep3_out(64)+ep3_in(64)
+static mut EP3_Databuf: EPBuffer<{64 + 64}> = EPBuffer([0; 64 + 64]); //ep3_out(64)+ep3_in(64)
 
 #[repr(packed, C)]
 struct USB_SETUP_REQ {
@@ -389,7 +389,7 @@ fn USB_DevTransProcess() {
                                 w.uep_r_tog__uh_pre_pid_en().bit(r.uep_r_tog__uh_pre_pid_en().bit() ^ true)
                             });
                             len = usb.rx_len().read().bits();
-                            // DevEP1_OUT_Deal(len); // TODO
+                            DevEP1_OUT_Deal(len);
                         }
                     }
 
@@ -409,7 +409,7 @@ fn USB_DevTransProcess() {
                                 w.uep_r_tog__uh_r_tog().bit(r.uep_r_tog__uh_r_tog().bit() ^ true)
                             });
                             len = usb.rx_len().read().bits();
-                            // DevEP2_OUT_Deal(len); // TODO
+                            DevEP2_OUT_Deal(len);
                         }
                     }
 
@@ -429,7 +429,7 @@ fn USB_DevTransProcess() {
                                 w.uep_r_tog().bit(r.uep_r_tog().bit() ^ true)
                             });
                             len = usb.rx_len().read().bits();
-                            // DevEP3_OUT_Deal(len); // TODO
+                            DevEP3_OUT_Deal(len);
                         }
                     }
 
@@ -449,7 +449,7 @@ fn USB_DevTransProcess() {
                                 w.uep_r_tog().bit(r.uep_r_tog().bit() ^ true)
                             });
                             len = usb.rx_len().read().bits();
-                            // DevEP4_OUT_Deal(len); // TODO
+                            DevEP4_OUT_Deal(len);
                         }
                     }
 
@@ -891,15 +891,65 @@ fn DevEP2_IN_Deal(l: u8) {
     }
 }
 
-fn DevEP1_OUT_Deal(l: u8)
-{
-    // uint8_t i;
+fn DevEP3_IN_Deal(l: u8) {
+    unsafe {
+        let usb = peripherals::USB::steal();
+        usb.uep3_t_len__uh_tx_len().write(|w| w.bits(l));
+        usb.uep3_ctrl__uh_tx_ctrl().modify(|r, w| {
+            w.bits((r.bits() & !MASK_UEP_T_RES) | UEP_T_RES_ACK)
+        });
+    }
+}
 
-    // for(i = 0; i < l; i++)
-    // {
-    //     pEP1_IN_DataBuf[i] = ~pEP1_OUT_DataBuf[i];
-    // }
-    // DevEP1_IN_Deal(l);
+fn DevEP4_IN_Deal(l: u8) {
+    unsafe {
+        let usb = peripherals::USB::steal();
+        usb.uep4_t_len().write(|w| w.bits(l));
+        usb.uep4_ctrl().modify(|r, w| {
+            w.bits((r.bits() & !MASK_UEP_T_RES) | UEP_T_RES_ACK)
+        });
+    }
+}
+
+// C: DevEP1_OUT_Deal
+fn DevEP1_OUT_Deal(l: u8) {
+    unsafe {
+        for i in 0..l {
+            EP1_Databuf.0[64 + i as usize] = !EP1_Databuf.0[i as usize];
+        }
+        DevEP1_IN_Deal(l);
+    }
+}
+
+// C: DevEP2_OUT_Deal
+fn DevEP2_OUT_Deal(l: u8) {
+    unsafe {
+        for i in 0..l {
+            EP2_Databuf.0[64 + i as usize] = !EP2_Databuf.0[i as usize];
+        }
+        DevEP2_IN_Deal(l);
+    }
+}
+
+// C: DevEP3_OUT_Deal
+fn DevEP3_OUT_Deal(l: u8) {
+    unsafe {
+        for i in 0..l {
+            EP3_Databuf.0[64 + i as usize] = !EP3_Databuf.0[i as usize];
+        }
+        DevEP3_IN_Deal(l);
+    }
+}
+
+// C: DevEP4_OUT_Deal
+fn DevEP4_OUT_Deal(l: u8) {
+    unsafe {
+        // C: pEP4_OUT_DataBuf = pEP0_RAM_Addr + 64, pEP4_IN_DataBuf = pEP0_RAM_Addr + 128
+        for i in 0..l {
+            EP0_Databuf.0[128 + i as usize] = !EP0_Databuf.0[64 + i as usize];
+        }
+        DevEP4_IN_Deal(l);
+    }
 }
 
 
