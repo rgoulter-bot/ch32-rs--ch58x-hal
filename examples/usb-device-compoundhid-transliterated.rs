@@ -871,6 +871,34 @@ fn DevHIDKeyReport(key: u8) {
     }
 }
 
+// C: DevWakeup
+fn DevWakeup() {
+    unsafe {
+        let sys = hal::pac::SYS::steal();
+        let usb = peripherals::USB::steal();
+        sys.pin_analog_ie().modify(|_, w| w.pin_usb_dp_pu().clear_bit());
+        usb.udev_ctrl__r8_uhost_ctrl().modify(|_, w| w.ud_low_speed__rb_uh_low_speed().set_bit());
+        hal::delay_ms(2);
+        usb.udev_ctrl__r8_uhost_ctrl().modify(|_, w| w.ud_low_speed__rb_uh_low_speed().clear_bit());
+        sys.pin_analog_ie().modify(|_, w| w.pin_usb_dp_pu().set_bit());
+    }
+}
+
+// C: DebugInit (GPIO PA8/PA9 + UART1 via the HAL)
+fn DebugInit() {
+    unsafe {
+        let uart1 = peripherals::UART1::steal();
+        let pa8 = peripherals::PA8::steal();
+        let pa9 = peripherals::PA9::steal();
+        let uart = Uart::new(uart1, pa9, pa8, Default::default()).unwrap();
+        let (tx, _rx) = uart.split();
+
+        critical_section::with(|cs| {
+            G_SERIAL.replace(cs, Some(tx));
+        });
+    }
+}
+
 fn DevEP1_IN_Deal(l: u8) {
     unsafe {
         let usb = peripherals::USB::steal();
@@ -961,13 +989,8 @@ fn main() -> ! {
     let mut config = hal::Config::default();
     config.clock.use_pll_60mhz();
     let p = hal::init(config);
-    let uart1 = p.UART1;
-    let uart = Uart::new(uart1, p.PA9, p.PA8, Default::default()).unwrap();
-    let (tx, _rx) = uart.split();
-
-    critical_section::with(|cs| {
-        G_SERIAL.replace(cs, Some(tx));
-    });
+    let _ = p;
+    DebugInit();
 
     println!("\r\n\r\nUSB HID Composite. Start:\r");
 
@@ -989,6 +1012,7 @@ fn main() -> ! {
         hal::delay_ms(200);
 
         // Keyboard types out "wch"
+        hal::delay_ms(1000);
         DevHIDKeyReport(0x1A);
         hal::delay_ms(100);
         DevHIDKeyReport(0x00);
@@ -1000,8 +1024,6 @@ fn main() -> ! {
         DevHIDKeyReport(0x0B);
         hal::delay_ms(100);
         DevHIDKeyReport(0x00);
-
-        hal::delay_ms(1000);
     }
 }
 
