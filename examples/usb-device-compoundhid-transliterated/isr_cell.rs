@@ -1,33 +1,32 @@
-// Cells for interrupt-shared USB state.
-// DmaBuf holds endpoint buffers for DMA transfers.
-// IsrOwned holds values mutated from the interrupt.
+// Cells for state shared with the USB interrupt handler.
+// DmaBuf backs the endpoint buffers used for DMA transfers, while IsrOwned holds
+// the values that the interrupt mutates.
 
 use core::cell::UnsafeCell;
 
-// DMA buffer with four-byte alignment.
-// Holds N bytes for USB transfers.
+// A DMA buffer holds N bytes with four-byte alignment,
+// as required by the USB DMA engine.
 #[repr(align(4))]
 pub struct DmaBuf<const N: usize> {
     inner: UnsafeCell<[u8; N]>,
 }
 
 impl<const N: usize> DmaBuf<N> {
-    // Creates a buffer from bytes.
+    // A buffer is created from the given initial bytes.
     pub const fn new(bytes: [u8; N]) -> Self {
         Self {
             inner: UnsafeCell::new(bytes),
         }
     }
 
-    // Returns the buffer address as a byte pointer.
-    // Used for DMA register programming.
+    // The buffer address is returned as a byte pointer for DMA register programming.
     pub fn as_ptr(&self) -> *const u8 {
         self.inner.get().cast::<u8>() as *const u8
     }
 
-    // Returns shared access to the buffer slice.
-    // SAFETY: Caller ensures no concurrent mutable access.
-    // Caller ensures no DMA write overlaps the borrow.
+    // Shared access to the buffer contents is returned as a slice.
+    // SAFETY: The caller must guarantee that no mutable borrow exists
+    // and that no DMA write overlaps the borrow.
     pub unsafe fn as_slice(&self) -> &[u8] {
         // SAFETY: Caller guarantees shared access is exclusive against writes.
         unsafe {
@@ -35,18 +34,18 @@ impl<const N: usize> DmaBuf<N> {
         }
     }
 
-    // Returns exclusive access to the buffer slice.
-    // SAFETY: Caller ensures no other borrow exists.
-    // Caller ensures no DMA access overlaps the borrow.
+    // Exclusive access to the buffer contents is returned as a mutable slice.
+    // SAFETY: The caller must guarantee that no other borrow exists
+    // and that no DMA access overlaps the borrow.
     pub unsafe fn as_mut_slice(&self) -> &mut [u8] {
         // SAFETY: Caller guarantees exclusive access against all other uses.
         unsafe { core::slice::from_raw_parts_mut(self.inner.get().cast::<u8>(), N) }
     }
 
-    // Copies source bytes into the buffer start.
-    // Panics when source exceeds capacity.
-    // SAFETY: Caller ensures exclusive access for the copy duration.
-    // Caller ensures no DMA access overlaps the copy.
+    // The leading bytes of the buffer are overwritten with the source bytes,
+    // and the call panics when the source is longer than the buffer.
+    // SAFETY: The caller must guarantee exclusive access for the copy duration
+    // and that no DMA access overlaps the copy.
     pub unsafe fn copy_from_slice(&self, src: &[u8]) {
         assert!(src.len() <= N);
         // SAFETY: Caller guarantees exclusive access against all other uses.
@@ -55,59 +54,60 @@ impl<const N: usize> DmaBuf<N> {
     }
 }
 
-// SAFETY: Shared references expose only raw pointers or guarded borrows.
-// Caller upholds exclusive access for every unsafe method.
+// Shared references are safe to share across threads because they expose
+// only raw pointers or guarded borrows, while the caller upholds exclusive access
+// for every unsafe method.
 unsafe impl<const N: usize> Sync for DmaBuf<N> {}
 
-// SAFETY: Moves transfer ownership of the buffer bytes.
-// No shared reference outlives the move.
+// Moving the buffer across threads transfers ownership of its bytes,
+// and no shared reference outlives the move.
 unsafe impl<const N: usize> Send for DmaBuf<N> {}
 
-// Cell for interrupt-owned state.
-// Holds one value.
+// A cell holds one value that the interrupt handler mutates,
+// with access guarded by the caller's interrupt discipline.
 pub struct IsrOwned<T> {
     inner: UnsafeCell<T>,
 }
 
 impl<T> IsrOwned<T> {
-    // Creates a cell from a value.
+    // A cell is created holding the given value.
     pub const fn new(value: T) -> Self {
         Self {
             inner: UnsafeCell::new(value),
         }
     }
 
-    // Returns shared access to the value.
-    // SAFETY: Caller ensures no concurrent mutable access.
-    // Caller restricts mutation to the interrupt or to code before interrupts enable.
+    // Shared access to the value is returned.
+    // SAFETY: The caller must guarantee that no mutable access happens concurrently,
+    // and it must restrict mutation to the interrupt or to code before interrupts enable.
     pub unsafe fn get(&self) -> &T {
         // SAFETY: Caller guarantees shared access is exclusive against writes.
         unsafe { &*self.inner.get() }
     }
 
-    // Returns exclusive access to the value.
-    // SAFETY: Caller ensures no other borrow exists.
-    // Caller restricts access to the interrupt or to code before interrupts enable.
+    // Exclusive access to the value is returned.
+    // SAFETY: The caller must guarantee that no other borrow exists,
+    // and it must restrict access to the interrupt or to code before interrupts enable.
     pub unsafe fn get_mut(&self) -> &mut T {
         // SAFETY: Caller guarantees exclusive access against all other uses.
         unsafe { &mut *self.inner.get() }
     }
 
-    // Stores a value.
-    // SAFETY: Caller ensures no other borrow exists.
-    // Caller restricts access to the interrupt or to code before interrupts enable.
+    // The cell is overwritten with the given value.
+    // SAFETY: The caller must guarantee that no other borrow exists,
+    // and it must restrict access to the interrupt or to code before interrupts enable.
     pub unsafe fn set(&self, value: T) {
         // SAFETY: Caller guarantees exclusive access against all other uses.
         unsafe { *self.inner.get() = value; }
     }
 }
 
-// SAFETY: Shared references expose only guarded borrows.
-// Caller upholds exclusive access for every unsafe method.
+// Shared references are safe to share across threads because they expose only
+// guarded borrows, while the caller upholds exclusive access for every unsafe method.
 unsafe impl<T> Sync for IsrOwned<T> where T: Send {}
 
-// SAFETY: Moves transfer ownership of the inner value.
-// No shared reference outlives the move.
+// Moving the cell across threads transfers ownership of its inner value,
+// and no shared reference outlives the move.
 unsafe impl<T> Send for IsrOwned<T> where T: Send {}
 
 #[cfg(test)]

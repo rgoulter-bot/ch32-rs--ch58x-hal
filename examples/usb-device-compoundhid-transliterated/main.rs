@@ -1,7 +1,7 @@
-// Transliteration of the USB Device CompoundDev example.
-// Source is the CH583 EVT examples.
-// The transliteration stays close to the C code.
-// It does not prioritise idiomatic Rust.
+// USB composite HID device example with a keyboard and a mouse.
+// The firmware enumerates as a two-interface HID device and then runs a demo loop
+// that clicks the left mouse button and types the letters w, c, and h.
+// The USB handling follows the structure of the WCH EVT C example.
 
 #![no_std]
 #![no_main]
@@ -30,48 +30,48 @@ use crate::usb_proto::SetupPacket;
 
 static G_SERIAL: Mutex<RefCell<Option<UartTx<peripherals::UART1>>>> = Mutex::new(RefCell::new(None));
 
-// Device configuration value.
-// Holds the current configuration number.
-static DevConfig: AtomicU8 = AtomicU8::new(0);
-// Ready flag for HID descriptors.
-// Holds one after the mouse report descriptor resolves.
-static Ready: AtomicU8 = AtomicU8::new(0);
-// Setup request code.
-// Holds the bRequest byte.
-static SetupReqCode: IsrOwned<u8> = IsrOwned::new(0);
-// Setup request length.
-// Holds the remaining control transfer length.
-static SetupReqLen: IsrOwned<u16> = IsrOwned::new(0);
-// Descriptor slice.
-// Holds the remaining descriptor bytes.
-static pDescr: IsrOwned<&'static [u8]> = IsrOwned::new(&[]);
-// Sleep status flags.
-// Holds the remote wakeup state.
-static USB_SleepStatus: AtomicU8 = AtomicU8::new(0x00);
+// The active USB configuration number, as set by SET_CONFIGURATION.
+// The GET_CONFIGURATION handler reads it back to report the current configuration.
+static DEV_CONFIG: AtomicU8 = AtomicU8::new(0);
+// A flag set to one once the mouse report descriptor has been served,
+// which records that the HID descriptors have resolved.
+static READY: AtomicU8 = AtomicU8::new(0);
+// The bRequest byte of the setup packet in progress,
+// which selects the dispatch path for IN and OUT handling.
+static SETUP_REQ_CODE: IsrOwned<u8> = IsrOwned::new(0);
+// The remaining byte count for the control transfer in progress,
+// which the descriptor handlers decrement as they send each chunk.
+static SETUP_REQ_LEN: IsrOwned<u16> = IsrOwned::new(0);
+// The remaining descriptor bytes still to send,
+// which advance as each control-IN chunk is copied out.
+static DESCR_PTR: IsrOwned<&'static [u8]> = IsrOwned::new(&[]);
+// Sleep status flags holding the remote-wakeup state,
+// where bit zero tracks whether the host enabled wakeup.
+static USB_SLEEP_STATUS: AtomicU8 = AtomicU8::new(0x00);
 
-// HID state for idle and protocol values.
-// Index matches the interface number.
+// HID idle and protocol values, with one entry per interface.
+// Class requests on an interface read and update the matching entry.
 static HID_STATE: IsrOwned<proto::HidInterfaceState> = IsrOwned::new(proto::HidInterfaceState::new());
 
-// Mouse report.
-// Holds the current input bytes.
-static HIDMouse: IsrOwned<hid_mod::MouseReport> = IsrOwned::new(hid_mod::MouseReport::new());
-// Keyboard report.
-// Holds the current input bytes.
-static HIDKey: IsrOwned<hid_mod::KeyboardReport> = IsrOwned::new(hid_mod::KeyboardReport::new());
+// The current mouse input report, updated by the demo loop
+// and copied into the endpoint-two buffer on send.
+static HID_MOUSE: IsrOwned<hid_mod::MouseReport> = IsrOwned::new(hid_mod::MouseReport::new());
+// The current keyboard input report, updated by the demo loop
+// and copied into the endpoint-one buffer on send.
+static HID_KEY: IsrOwned<hid_mod::KeyboardReport> = IsrOwned::new(hid_mod::KeyboardReport::new());
 
-// Endpoint zero buffers for out, in, and setup.
-// Each section holds sixty-four bytes.
-static EP0_Databuf: DmaBuf<{ 64 + 64 + 64 }> = DmaBuf::new([0; 64 + 64 + 64]);
-// Endpoint one buffers for out and in.
-// Each section holds sixty-four bytes.
-static EP1_Databuf: DmaBuf<{ 64 + 64 }> = DmaBuf::new([0; 64 + 64]);
-// Endpoint two buffers for out and in.
-// Each section holds sixty-four bytes.
-static EP2_Databuf: DmaBuf<{ 64 + 64 }> = DmaBuf::new([0; 64 + 64]);
-// Endpoint three buffers for out and in.
-// Each section holds sixty-four bytes.
-static EP3_Databuf: DmaBuf<{ 64 + 64 }> = DmaBuf::new([0; 64 + 64]);
+// The endpoint-zero buffer, holding the OUT, IN, and setup sections in order
+// with sixty-four bytes reserved for each section.
+static EP0_DATABUF: DmaBuf<{ 64 + 64 + 64 }> = DmaBuf::new([0; 64 + 64 + 64]);
+// The endpoint-one buffer, holding the OUT and IN sections in order
+// with sixty-four bytes reserved for each section.
+static EP1_DATABUF: DmaBuf<{ 64 + 64 }> = DmaBuf::new([0; 64 + 64]);
+// The endpoint-two buffer, holding the OUT and IN sections in order
+// with sixty-four bytes reserved for each section.
+static EP2_DATABUF: DmaBuf<{ 64 + 64 }> = DmaBuf::new([0; 64 + 64]);
+// The endpoint-three buffer, holding the OUT and IN sections in order
+// with sixty-four bytes reserved for each section.
+static EP3_DATABUF: DmaBuf<{ 64 + 64 }> = DmaBuf::new([0; 64 + 64]);
 
 macro_rules! println {
     ($($arg:tt)*) => {
@@ -86,23 +86,23 @@ macro_rules! println {
     }
 }
 
-// Initializes the USB device.
-// Programs registers through hardware wrappers.
-fn USB_DeviceInit() {
-    let ep0_dma = EP0_Databuf.as_ptr() as u32 as u16;
-    let ep1_dma = EP1_Databuf.as_ptr() as u32 as u16;
-    let ep2_dma = EP2_Databuf.as_ptr() as u32 as u16;
-    let ep3_dma = EP3_Databuf.as_ptr() as u32 as u16;
+// The USB device registers are initialised with the endpoint buffer addresses
+// through the hardware wrappers.
+fn usb_device_init() {
+    let ep0_dma = EP0_DATABUF.as_ptr() as u32 as u16;
+    let ep1_dma = EP1_DATABUF.as_ptr() as u32 as u16;
+    let ep2_dma = EP2_DATABUF.as_ptr() as u32 as u16;
+    let ep3_dma = EP3_DATABUF.as_ptr() as u32 as u16;
     hw::device_init(ep0_dma, ep1_dma, ep2_dma, ep3_dma);
 }
 
-// Handles transfer events.
-// Dispatches tokens and setup packets.
-// Clears the transfer flag after each stage.
+// A pending transfer event is handled by dispatching tokens and setup packets,
+// clearing the transfer flag once each stage completes.
 fn handle_transfer_event() {
     let int_st = hw::read_int_status();
     if !hw::is_idle_token(int_st) {
-        // Handles non-idle tokens.
+        // Packets carrying a real token are dispatched below,
+        // while idle tokens need no further handling.
         handle_token(int_st);
         hw::clear_transfer_flag();
     }
@@ -112,9 +112,8 @@ fn handle_transfer_event() {
     }
 }
 
-// Handles token dispatch.
-// Decodes token and endpoint.
-// Calls IN or OUT handlers.
+// A token is dispatched by decoding its PID and endpoint number,
+// calling the matching IN or OUT handler.
 fn handle_token(int_st: u8) {
     let token = hw::token_from_int_st(int_st);
     let endpoint = hw::endpoint_from_int_st(int_st);
@@ -126,8 +125,8 @@ fn handle_token(int_st: u8) {
     }
 }
 
-// Handles IN tokens.
-// Dispatches by endpoint number.
+// An IN token is dispatched by endpoint number, with endpoint zero served directly
+// and other endpoints completed through the hardware wrapper.
 fn handle_in_token(endpoint: Option<hw::Endpoint>) {
     match endpoint {
         Some(hw::Endpoint::Ep0) => handle_ep0_in(),
@@ -136,22 +135,21 @@ fn handle_in_token(endpoint: Option<hw::Endpoint>) {
     }
 }
 
-// Handles OUT tokens.
-// Dispatches by endpoint number.
-// Confirms in-sync packets.
+// An OUT token is dispatched by endpoint number, where in-sync packets reach the matching
+// endpoint handler while out-of-sync packets are discarded.
 fn handle_out_token(endpoint: Option<hw::Endpoint>, tog_ok: bool) {
     match endpoint {
         Some(hw::Endpoint::Ep0) => handle_ep0_out(),
         Some(ep) => {
             if tog_ok {
-                // Discards out-of-sync packets.
+                // In-sync packets reach the endpoint handler, which echoes the inverted bytes.
                 hw::toggle_rx(ep);
                 let len = hw::read_rx_len();
                 match ep {
-                    hw::Endpoint::Ep1 => DevEP1_OUT_Deal(len),
-                    hw::Endpoint::Ep2 => DevEP2_OUT_Deal(len),
-                    hw::Endpoint::Ep3 => DevEP3_OUT_Deal(len),
-                    hw::Endpoint::Ep4 => DevEP4_OUT_Deal(len),
+                    hw::Endpoint::Ep1 => dev_ep1_out_deal(len),
+                    hw::Endpoint::Ep2 => dev_ep2_out_deal(len),
+                    hw::Endpoint::Ep3 => dev_ep3_out_deal(len),
+                    hw::Endpoint::Ep4 => dev_ep4_out_deal(len),
                     hw::Endpoint::Ep0 => {}
                 }
             }
@@ -160,10 +158,9 @@ fn handle_out_token(endpoint: Option<hw::Endpoint>, tog_ok: bool) {
     }
 }
 
-// Handles endpoint zero IN tokens.
-// Dispatches by setup request code.
+// An endpoint-zero IN token is dispatched by the stored setup request code.
 fn handle_ep0_in() {
-    let req_code = unsafe { *SetupReqCode.get() };
+    let req_code = unsafe { *SETUP_REQ_CODE.get() };
     match req_code {
         proto::USB_GET_DESCRIPTOR => handle_ep0_in_descriptor(),
         proto::USB_SET_ADDRESS => handle_ep0_in_address(),
@@ -172,63 +169,59 @@ fn handle_ep0_in() {
     }
 }
 
-// Handles descriptor data stage.
-// Copies the next chunk.
-// Toggles the transmit bit.
+// The next chunk of the descriptor data stage is copied out and the transmit toggle flips,
+// so the host receives the remaining bytes in endpoint-sized pieces.
 fn handle_ep0_in_descriptor() {
-    let req_len = unsafe { *SetupReqLen.get() };
+    let req_len = unsafe { *SETUP_REQ_LEN.get() };
     let len = proto::ep0_chunk_len(req_len, board_mod::EP0_SIZE);
-    let descr = unsafe { *pDescr.get() };
+    let descr = unsafe { *DESCR_PTR.get() };
     let chunk = &descr[..len as usize];
-    unsafe { EP0_Databuf.copy_from_slice(chunk) };
-    let remaining = unsafe { SetupReqLen.get_mut() };
+    unsafe { EP0_DATABUF.copy_from_slice(chunk) };
+    let remaining = unsafe { SETUP_REQ_LEN.get_mut() };
     *remaining -= len as u16;
     let rest = &descr[len as usize..];
-    unsafe { pDescr.set(rest) };
+    unsafe { DESCR_PTR.set(rest) };
     hw::set_tx_len(hw::Endpoint::Ep0, len);
     hw::toggle_tx(hw::Endpoint::Ep0);
 }
 
-// Handles address setup completion.
-// Applies the device address.
-// Arms ACK and NAK.
+// Address setup completion applies the stored device address
+// and arms ACK for reception with NAK for transmission.
 fn handle_ep0_in_address() {
-    let req_len = unsafe { *SetupReqLen.get() };
+    let req_len = unsafe { *SETUP_REQ_LEN.get() };
     hw::set_device_address(req_len as u8);
     hw::ep0_set_ack_nak();
 }
 
-// Completes the status stage.
-// Sends a zero-length packet to end control transfer.
+// The status stage is completed with a zero-length packet, which ends the control transfer.
 fn handle_ep0_in_status() {
     hw::set_tx_len(hw::Endpoint::Ep0, 0);
     hw::ep0_set_ack_nak();
 }
 
-// Handles endpoint zero OUT tokens.
-// Reports keyboard LED state.
+// An endpoint-zero OUT token reports the keyboard LED state,
+// where the first received byte carries the Num, Caps, and Scroll Lock bits.
 fn handle_ep0_out() {
     let _len = hw::read_rx_len();
-    let req_code = unsafe { *SetupReqCode.get() };
+    let req_code = unsafe { *SETUP_REQ_CODE.get() };
     if req_code == proto::DEF_USB_SET_REPORT {
-        let leds = unsafe { EP0_Databuf.as_slice() }[0];
+        let leds = unsafe { EP0_DATABUF.as_slice() }[0];
         println!("[{}] Num Lock\r", if leds & (1 << 0) != 0 { "*" } else { " " });
         println!("[{}] Caps Lock\r", if leds & (1 << 1) != 0 { "*" } else { " " });
         println!("[{}] Scroll Lock\r\n", if leds & (1 << 2) != 0 { "*" } else { " " });
     }
 }
 
-// Handles setup packets.
-// Parses the setup request.
-// Dispatches class and standard handling.
+// A setup packet is parsed and then dispatched to class or standard handling,
+// with the data direction decided from the request-type bit.
 fn handle_setup_token() {
     hw::ep0_setup_entry();
     // The setup packet is parsed from the endpoint buffer,
     // which holds the eight raw setup bytes.
-    let ep0 = unsafe { EP0_Databuf.as_slice() };
+    let ep0 = unsafe { EP0_DATABUF.as_slice() };
     let setup = SetupPacket::from_bytes(ep0);
-    unsafe { SetupReqLen.set(setup.length) };
-    unsafe { SetupReqCode.set(setup.request) };
+    unsafe { SETUP_REQ_LEN.set(setup.length) };
+    unsafe { SETUP_REQ_CODE.set(setup.request) };
     let chtype = setup.request_type;
     let mut errflag: u8 = 0;
     if !setup.is_standard() {
@@ -245,9 +238,9 @@ fn handle_setup_token() {
         hw::ep0_stall();
     } else if (chtype & 0x80) != 0 {
         // Uploads return the next data chunk of the pending length.
-        let req_len = unsafe { *SetupReqLen.get() };
+        let req_len = unsafe { *SETUP_REQ_LEN.get() };
         let len = proto::ep0_chunk_len(req_len, board_mod::EP0_SIZE);
-        let remaining = unsafe { SetupReqLen.get_mut() };
+        let remaining = unsafe { SETUP_REQ_LEN.get_mut() };
         *remaining -= len as u16;
         hw::ep0_data_ack(len);
     } else {
@@ -256,8 +249,8 @@ fn handle_setup_token() {
     }
 }
 
-// Handles non-standard setup requests.
-// Covers vendor and class types.
+// A non-standard setup request is dispatched by type, covering vendor requests
+// on one path and HID class requests on the other.
 fn handle_nonstandard_setup(setup: &SetupPacket, errflag: &mut u8) {
     // Manufacturer requests need no action in this demo.
     if (setup.request_type & proto::USB_REQ_TYP_VENDOR) == 0 && (setup.request_type & proto::USB_REQ_TYP_CLASS) != 0 {
@@ -265,11 +258,10 @@ fn handle_nonstandard_setup(setup: &SetupPacket, errflag: &mut u8) {
     }
 }
 
-// Handles HID class requests.
-// Sets idle, protocol, and report values.
-// Stalls out-of-range interfaces.
+// A HID class request sets or returns the idle, protocol, or report value,
+// stalling when the interface number is out of range.
 fn handle_hid_class_request(setup: &SetupPacket, errflag: &mut u8) {
-    let req_code = unsafe { *SetupReqCode.get() };
+    let req_code = unsafe { *SETUP_REQ_CODE.get() };
     match req_code {
         proto::DEF_USB_SET_IDLE => {
             // The idle duration for HID input reports is stored per interface.
@@ -298,7 +290,7 @@ fn handle_hid_class_request(setup: &SetupPacket, errflag: &mut u8) {
                 *errflag = 0xFF;
             } else {
                 let idle = unsafe { HID_STATE.get() }.get_idle(setup.index as usize);
-                let ep0 = unsafe { EP0_Databuf.as_mut_slice() };
+                let ep0 = unsafe { EP0_DATABUF.as_mut_slice() };
                 ep0[0] = idle;
             }
         }
@@ -308,7 +300,7 @@ fn handle_hid_class_request(setup: &SetupPacket, errflag: &mut u8) {
                 *errflag = 0xFF;
             } else {
                 let protocol = unsafe { HID_STATE.get() }.get_protocol(setup.index as usize);
-                let ep0 = unsafe { EP0_Databuf.as_mut_slice() };
+                let ep0 = unsafe { EP0_DATABUF.as_mut_slice() };
                 ep0[0] = protocol;
             }
         }
@@ -318,10 +310,10 @@ fn handle_hid_class_request(setup: &SetupPacket, errflag: &mut u8) {
     }
 }
 
-// Handles standard setup requests.
-// Dispatches by request code.
+// A standard setup request is dispatched by its request code
+// to the matching control handler.
 fn handle_standard_setup(setup: &SetupPacket, errflag: &mut u8) {
-    let req_code = unsafe { *SetupReqCode.get() };
+    let req_code = unsafe { *SETUP_REQ_CODE.get() };
     match req_code {
         proto::USB_GET_DESCRIPTOR => handle_get_descriptor(setup, errflag),
         proto::USB_SET_ADDRESS => handle_set_address(setup),
@@ -338,9 +330,8 @@ fn handle_standard_setup(setup: &SetupPacket, errflag: &mut u8) {
     }
 }
 
-// Handles GET_DESCRIPTOR requests.
-// Resolves and streams descriptor bytes.
-// Marks ready on mouse report descriptor.
+// A GET_DESCRIPTOR request resolves the descriptor and streams its first chunk,
+// flagging the device ready once the mouse report descriptor is served.
 fn handle_get_descriptor(setup: &SetupPacket, errflag: &mut u8) {
     match proto::resolve_descriptor(
         setup.descriptor_type(),
@@ -348,19 +339,19 @@ fn handle_get_descriptor(setup: &SetupPacket, errflag: &mut u8) {
         setup.index,
     ) {
         Some(resolved) => {
-            unsafe { pDescr.set(resolved.data) };
+            unsafe { DESCR_PTR.set(resolved.data) };
             if resolved.marks_ready {
-                Ready.store(1, Ordering::Relaxed);
+                READY.store(1, Ordering::Relaxed);
             }
-            let req_len = unsafe { *SetupReqLen.get() };
+            let req_len = unsafe { *SETUP_REQ_LEN.get() };
             let clamped = proto::clamp_to_descriptor(req_len, resolved.len as u16);
-            unsafe { SetupReqLen.set(clamped) };
+            unsafe { SETUP_REQ_LEN.set(clamped) };
             let len = proto::ep0_chunk_len(clamped, board_mod::EP0_SIZE);
-            let descr = unsafe { *pDescr.get() };
+            let descr = unsafe { *DESCR_PTR.get() };
             let chunk = &descr[..len as usize];
-            unsafe { EP0_Databuf.copy_from_slice(chunk) };
+            unsafe { EP0_DATABUF.copy_from_slice(chunk) };
             let rest = &descr[len as usize..];
-            unsafe { pDescr.set(rest) };
+            unsafe { DESCR_PTR.set(rest) };
         }
         None => {
             // Unsupported descriptor types are rejected with an error flag.
@@ -369,33 +360,31 @@ fn handle_get_descriptor(setup: &SetupPacket, errflag: &mut u8) {
     }
 }
 
-// Handles SET_ADDRESS requests.
-// Stores the address for the IN stage.
+// A SET_ADDRESS request stores the new address for the following IN stage,
+// which applies it once the status stage completes.
 fn handle_set_address(setup: &SetupPacket) {
-    unsafe { SetupReqLen.set(setup.value & 0xFF) };
+    unsafe { SETUP_REQ_LEN.set(setup.value & 0xFF) };
 }
 
-// Handles GET_CONFIGURATION requests.
-// Returns the current configuration value.
+// A GET_CONFIGURATION request returns the active configuration value,
+// clamping the reply to one byte when the host asked for more.
 fn handle_get_configuration() {
-    let config = DevConfig.load(Ordering::Relaxed);
-    let ep0 = unsafe { EP0_Databuf.as_mut_slice() };
+    let config = DEV_CONFIG.load(Ordering::Relaxed);
+    let ep0 = unsafe { EP0_DATABUF.as_mut_slice() };
     ep0[0] = config;
-    let req_len = unsafe { *SetupReqLen.get() };
+    let req_len = unsafe { *SETUP_REQ_LEN.get() };
     if req_len > 1 {
-        unsafe { SetupReqLen.set(1) };
+        unsafe { SETUP_REQ_LEN.set(1) };
     }
 }
 
-// Handles SET_CONFIGURATION requests.
-// Stores the configuration value.
+// A SET_CONFIGURATION request stores the configuration value selected by the host.
 fn handle_set_configuration(setup: &SetupPacket) {
-    DevConfig.store(setup.value as u8, Ordering::Relaxed);
+    DEV_CONFIG.store(setup.value as u8, Ordering::Relaxed);
 }
 
-// Handles CLEAR_FEATURE requests.
-// Clears halt or wakeup state.
-// Matches endpoint low byte.
+// A CLEAR_FEATURE request clears the endpoint halt or the device wakeup state,
+// matching endpoint recipients by address and the device recipient by value.
 fn handle_clear_feature(setup: &SetupPacket, errflag: &mut u8) {
     let recipient = setup.request_type & proto::USB_REQ_RECIP_MASK;
     if recipient == proto::USB_REQ_RECIP_ENDP {
@@ -410,16 +399,15 @@ fn handle_clear_feature(setup: &SetupPacket, errflag: &mut u8) {
         }
     } else if recipient == proto::USB_REQ_RECIP_DEVICE {
         if setup.value == 1 {
-            USB_SleepStatus.fetch_and(!0x01, Ordering::Relaxed);
+            USB_SLEEP_STATUS.fetch_and(!0x01, Ordering::Relaxed);
         }
     } else {
         *errflag = 0xFF;
     }
 }
 
-// Handles SET_FEATURE requests.
-// Sets halt or wakeup state.
-// Matches full endpoint address.
+// A SET_FEATURE request sets the endpoint halt or the device wakeup state,
+// matching endpoint recipients by full address and the device recipient by value.
 fn handle_set_feature(setup: &SetupPacket, errflag: &mut u8) {
     let recipient = setup.request_type & proto::USB_REQ_RECIP_MASK;
     if recipient == proto::USB_REQ_RECIP_ENDP {
@@ -435,37 +423,36 @@ fn handle_set_feature(setup: &SetupPacket, errflag: &mut u8) {
     } else if recipient == proto::USB_REQ_RECIP_DEVICE {
         if setup.value == 1 {
             // Device wakeup is recorded in the sleep status flags.
-            USB_SleepStatus.fetch_or(0x01, Ordering::Relaxed);
+            USB_SLEEP_STATUS.fetch_or(0x01, Ordering::Relaxed);
         }
     } else {
         *errflag = 0xFF;
     }
 }
 
-// Handles GET_INTERFACE requests.
-// Returns zero interface value.
+// A GET_INTERFACE request returns the zero interface value,
+// clamping the reply to one byte when the host asked for more.
 fn handle_get_interface() {
-    let ep0 = unsafe { EP0_Databuf.as_mut_slice() };
+    let ep0 = unsafe { EP0_DATABUF.as_mut_slice() };
     ep0[0] = 0x00;
-    let req_len = unsafe { *SetupReqLen.get() };
+    let req_len = unsafe { *SETUP_REQ_LEN.get() };
     if req_len > 1 {
-        unsafe { SetupReqLen.set(1) };
+        unsafe { SETUP_REQ_LEN.set(1) };
     }
 }
 
-// Handles SET_INTERFACE requests.
-// Accepts all values without action.
+// A SET_INTERFACE request accepts any value without action,
+// since the interfaces have no alternate settings.
 fn handle_set_interface() {}
 
-// Handles GET_STATUS requests.
-// Reports halt and wakeup state.
-// Matches full endpoint address.
+// A GET_STATUS request reports the endpoint halt or device wakeup state,
+// reading the halt from the control register for endpoints and the sleep flags for the device.
 fn handle_get_status(setup: &SetupPacket) {
     let recipient = setup.request_type & proto::USB_REQ_RECIP_MASK;
     if recipient == proto::USB_REQ_RECIP_ENDP {
         // Endpoint recipients report one when that direction is halted
         // and zero otherwise.
-        let ep0 = unsafe { EP0_Databuf.as_mut_slice() };
+        let ep0 = unsafe { EP0_DATABUF.as_mut_slice() };
         ep0[0] = 0x00;
         if let Some((ep, dir)) = hw::decode_strict_endpoint(setup.index) {
             if hw::is_halted(ep, dir) {
@@ -473,42 +460,40 @@ fn handle_get_status(setup: &SetupPacket) {
             }
         }
     } else if recipient == proto::USB_REQ_RECIP_DEVICE {
-        let sleep = USB_SleepStatus.load(Ordering::Relaxed);
-        let ep0 = unsafe { EP0_Databuf.as_mut_slice() };
+        let sleep = USB_SLEEP_STATUS.load(Ordering::Relaxed);
+        let ep0 = unsafe { EP0_DATABUF.as_mut_slice() };
         ep0[0] = 0x00;
         if sleep != 0 {
             ep0[0] = 0x02;
         }
     }
-    let ep0 = unsafe { EP0_Databuf.as_mut_slice() };
+    let ep0 = unsafe { EP0_DATABUF.as_mut_slice() };
     ep0[1] = 0;
-    let req_len = unsafe { *SetupReqLen.get() };
-    unsafe { SetupReqLen.set(req_len.min(2)) };
+    let req_len = unsafe { *SETUP_REQ_LEN.get() };
+    unsafe { SETUP_REQ_LEN.set(req_len.min(2)) };
 }
 
-// Handles bus reset events.
-// Resets address and endpoints.
-// Clears the reset flag.
+// A bus reset returns the device to its addressed-zero state,
+// resetting the address and endpoints before clearing the flag.
 fn handle_bus_reset() {
     hw::reset_device();
     hw::clear_reset_flag();
 }
 
-// Handles bus suspend events.
-// Checks suspend state.
-// Clears the suspend flag.
+// A bus suspend or wake event is acknowledged after checking the suspend state,
+// then the suspend flag is cleared.
 fn handle_bus_suspend() {
     if hw::bus_suspended() {
-        // Handles suspend state.
+        // A suspended bus needs no further action in this demo.
     } else {
-        // Handles wake state.
+        // A resumed bus needs no further action in this demo.
     }
     hw::clear_suspend_flag();
 }
 
-// Processes USB device transfers.
-// Handles setup, in, out, reset, and suspend events.
-fn USB_DevTransProcess() {
+// Pending USB device transfers are processed by event type,
+// dispatching transfer, reset, and suspend events to their handlers.
+fn usb_dev_trans_process() {
     match hw::read_int_flags() {
         hw::IntEvent::Transfer => handle_transfer_event(),
         hw::IntEvent::Reset => handle_bus_reset(),
@@ -517,30 +502,31 @@ fn USB_DevTransProcess() {
     }
 }
 
-// Sends a mouse report.
-// Updates button state and triggers endpoint two.
-fn DevHIDMouseReport(mouse: u8) {
-    unsafe { HIDMouse.get_mut() }.set_buttons(mouse);
-    let report = unsafe { *HIDMouse.get() };
+// A mouse report is sent by storing the button state and arming endpoint two,
+// which transmits the report bytes to the host.
+fn dev_hid_mouse_report(mouse: u8) {
+    unsafe { HID_MOUSE.get_mut() }.set_buttons(mouse);
+    let report = unsafe { *HID_MOUSE.get() };
     let bytes = report.as_bytes();
-    let ep2 = unsafe { EP2_Databuf.as_mut_slice() };
+    let ep2 = unsafe { EP2_DATABUF.as_mut_slice() };
     ep2[64..64 + bytes.len()].copy_from_slice(bytes);
-    DevEP2_IN_Deal(bytes.len() as u8);
+    dev_ep2_in_deal(bytes.len() as u8);
 }
 
-// Sends a keyboard report.
-// Updates key code and triggers endpoint one.
-fn DevHIDKeyReport(key: u8) {
-    unsafe { HIDKey.get_mut() }.set_key(key);
-    let report = unsafe { *HIDKey.get() };
+// A keyboard report is sent by storing the keycode and arming endpoint one,
+// which transmits the report bytes to the host.
+fn dev_hid_key_report(key: u8) {
+    unsafe { HID_KEY.get_mut() }.set_key(key);
+    let report = unsafe { *HID_KEY.get() };
     let bytes = report.as_bytes();
-    let ep1 = unsafe { EP1_Databuf.as_mut_slice() };
+    let ep1 = unsafe { EP1_DATABUF.as_mut_slice() };
     ep1[64..64 + bytes.len()].copy_from_slice(bytes);
-    DevEP1_IN_Deal(bytes.len() as u8);
+    dev_ep1_in_deal(bytes.len() as u8);
 }
 
-// C: DebugInit (GPIO PA8/PA9 + UART1 via the HAL)
-fn DebugInit() {
+// In the C code, DebugInit set up the debug UART on UART1 with PA8 and PA9.
+// Here the same pins are passed through the HAL to create the shared serial handle.
+fn debug_init() {
     let uart1 = unsafe { peripherals::UART1::steal() };
     let pa8 = unsafe { peripherals::PA8::steal() };
     let pa9 = unsafe { peripherals::PA9::steal() };
@@ -552,65 +538,66 @@ fn DebugInit() {
     });
 }
 
-// Sends endpoint one in data.
-// Writes length and arms ACK.
-fn DevEP1_IN_Deal(l: u8) {
+// Endpoint-one IN data of the given length is sent by writing the length
+// and arming ACK.
+fn dev_ep1_in_deal(l: u8) {
     hw::start_in(hw::Endpoint::Ep1, l);
 }
 
-// Sends endpoint two in data.
-// Writes length and arms ACK.
-fn DevEP2_IN_Deal(l: u8) {
+// Endpoint-two IN data of the given length is sent by writing the length
+// and arming ACK.
+fn dev_ep2_in_deal(l: u8) {
     hw::start_in(hw::Endpoint::Ep2, l);
 }
 
-// Sends endpoint three in data.
-// Writes length and arms ACK.
-fn DevEP3_IN_Deal(l: u8) {
+// Endpoint-three IN data of the given length is sent by writing the length
+// and arming ACK.
+fn dev_ep3_in_deal(l: u8) {
     hw::start_in(hw::Endpoint::Ep3, l);
 }
 
-// Sends endpoint four in data.
-// Writes length and arms ACK.
-fn DevEP4_IN_Deal(l: u8) {
+// Endpoint-four IN data of the given length is sent by writing the length
+// and arming ACK.
+fn dev_ep4_in_deal(l: u8) {
     hw::start_in(hw::Endpoint::Ep4, l);
 }
 
 // C: DevEP1_OUT_Deal
-fn DevEP1_OUT_Deal(l: u8) {
+fn dev_ep1_out_deal(l: u8) {
     let len = l as usize;
-    let buf = unsafe { EP1_Databuf.as_mut_slice() };
+    let buf = unsafe { EP1_DATABUF.as_mut_slice() };
     let (out, rest) = buf.split_at_mut(64);
     hid_mod::invert_echo(&mut rest[..len], &out[..len]);
-    DevEP1_IN_Deal(l);
+    dev_ep1_in_deal(l);
 }
 
 // C: DevEP2_OUT_Deal
-fn DevEP2_OUT_Deal(l: u8) {
+fn dev_ep2_out_deal(l: u8) {
     let len = l as usize;
-    let buf = unsafe { EP2_Databuf.as_mut_slice() };
+    let buf = unsafe { EP2_DATABUF.as_mut_slice() };
     let (out, rest) = buf.split_at_mut(64);
     hid_mod::invert_echo(&mut rest[..len], &out[..len]);
-    DevEP2_IN_Deal(l);
+    dev_ep2_in_deal(l);
 }
 
 // C: DevEP3_OUT_Deal
-fn DevEP3_OUT_Deal(l: u8) {
+fn dev_ep3_out_deal(l: u8) {
     let len = l as usize;
-    let buf = unsafe { EP3_Databuf.as_mut_slice() };
+    let buf = unsafe { EP3_DATABUF.as_mut_slice() };
     let (out, rest) = buf.split_at_mut(64);
     hid_mod::invert_echo(&mut rest[..len], &out[..len]);
-    DevEP3_IN_Deal(l);
+    dev_ep3_in_deal(l);
 }
 
 // C: DevEP4_OUT_Deal
-fn DevEP4_OUT_Deal(l: u8) {
-    // C: pEP4_OUT_DataBuf = pEP0_RAM_Addr + 64, pEP4_IN_DataBuf = pEP0_RAM_Addr + 128
+fn dev_ep4_out_deal(l: u8) {
+    // Endpoint four has no dedicated RAM and instead shares endpoint zero's buffer,
+    // with its OUT section at offset 64 and its IN section at offset 128.
     let len = l as usize;
-    let buf = unsafe { EP0_Databuf.as_mut_slice() };
+    let buf = unsafe { EP0_DATABUF.as_mut_slice() };
     let (head, tail) = buf.split_at_mut(128);
     hid_mod::invert_echo(&mut tail[..len], &head[64..64 + len]);
-    DevEP4_IN_Deal(l);
+    dev_ep4_in_deal(l);
 }
 
 #[qingke_rt::entry]
@@ -620,45 +607,47 @@ fn main() -> ! {
     config.clock.use_pll_60mhz();
     let p = hal::init(config);
     let _ = p;
-    DebugInit();
+    debug_init();
 
     println!("\r\n\r\nUSB HID Composite. Start:\r");
 
-    USB_DeviceInit();
+    usb_device_init();
 
     println!("DeviceInit\r");
 
-    // Enables USB interrupts.
+    // USB interrupts are enabled so the handler processes
+    // transfer, reset, and suspend events.
     unsafe { qingke::pfic::enable_interrupt(hal::pac::Interrupt::USB as u8) };
 
     loop {
         hal::delay_ms(1000);
-        // Clicks the left mouse button.
-        DevHIDMouseReport(0x01);
+        // The demo presses the left mouse button and then releases it after a short delay.
+        dev_hid_mouse_report(board_mod::DEMO_MOUSE_LEFT_CLICK);
         hal::delay_ms(100);
-        DevHIDMouseReport(0x00);
+        dev_hid_mouse_report(0x00);
         hal::delay_ms(200);
 
-        // Types the keys for wch.
+        // The demo types the letters w, c, and h in sequence,
+        // releasing each key after a short delay.
         hal::delay_ms(1000);
-        DevHIDKeyReport(0x1A);
+        dev_hid_key_report(board_mod::DEMO_KEYCODES_WCH[0]);
         hal::delay_ms(100);
-        DevHIDKeyReport(0x00);
+        dev_hid_key_report(0x00);
         hal::delay_ms(200);
-        DevHIDKeyReport(0x06);
+        dev_hid_key_report(board_mod::DEMO_KEYCODES_WCH[1]);
         hal::delay_ms(100);
-        DevHIDKeyReport(0x00);
+        dev_hid_key_report(0x00);
         hal::delay_ms(200);
-        DevHIDKeyReport(0x0B);
+        dev_hid_key_report(board_mod::DEMO_KEYCODES_WCH[2]);
         hal::delay_ms(100);
-        DevHIDKeyReport(0x00);
+        dev_hid_key_report(0x00);
     }
 }
 
 #[qingke_rt::interrupt]
 #[highcode]
 fn USB() {
-    USB_DevTransProcess();
+    usb_dev_trans_process();
 }
 
 #[panic_handler]

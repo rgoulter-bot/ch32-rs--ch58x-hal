@@ -51,8 +51,7 @@ pub const UIS_TOKEN_IN: u8 = 0x20;
 // The transfer endpoint number is carried in the low four status bits.
 pub const MASK_UIS_ENDP: u8 = 0x0F;
 
-// Endpoint number.
-// Has variants for endpoints zero to four.
+// An endpoint number, covering endpoints zero through four.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endpoint {
     Ep0,
@@ -62,16 +61,15 @@ pub enum Endpoint {
     Ep4,
 }
 
-// Endpoint direction.
-// Has OUT and IN variants.
+// An endpoint direction, with OUT for host-to-device packets
+// and IN for device-to-host packets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EpDir {
     Out,
     In,
 }
 
-// Token PID code.
-// Has OUT, SOF, IN, and SETUP variants.
+// A token PID code, covering OUT, SOF, IN, and SETUP packets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
     Out,
@@ -80,9 +78,8 @@ pub enum Token {
     Setup,
 }
 
-// Decodes the token from interrupt status.
-// Masks the token bits.
-// Returns the matching token variant.
+// The token is decoded by masking the token bits of the interrupt status,
+// and the matching token variant is returned.
 pub fn token_from_int_st(int_st: u8) -> Token {
     match int_st & MASK_UIS_TOKEN {
         UIS_TOKEN_OUT => Token::Out,
@@ -92,9 +89,8 @@ pub fn token_from_int_st(int_st: u8) -> Token {
     }
 }
 
-// Decodes the endpoint from interrupt status.
-// Masks the endpoint number.
-// Returns none for numbers above four.
+// The endpoint is decoded by masking the endpoint number of the interrupt status,
+// with none returned for numbers above four.
 pub fn endpoint_from_int_st(int_st: u8) -> Option<Endpoint> {
     match int_st & MASK_UIS_ENDP {
         0 => Some(Endpoint::Ep0),
@@ -106,65 +102,54 @@ pub fn endpoint_from_int_st(int_st: u8) -> Option<Endpoint> {
     }
 }
 
-// Reports idle token status.
-// Checks for the idle mask value.
-// Returns true for idle and setup codes.
+// True is reported for idle token status, which covers the idle mask value
+// for both idle and setup codes.
 pub fn is_idle_token(int_st: u8) -> bool {
     (int_st & MASK_UIS_TOKEN) == MASK_UIS_TOKEN
 }
 
-// Reports setup packet status.
-// Checks the setup active bit.
-// Returns true when a setup packet arrived.
+// True is reported when the setup-active bit shows that a setup packet arrived.
 pub fn is_setup_active(int_st: u8) -> bool {
     (int_st & RB_UIS_SETUP_ACT) != 0
 }
 
-// Reports toggle sync status.
-// Checks the toggle OK bit.
-// Returns true for in-sync packets.
+// True is reported when the toggle-OK bit shows that the packet arrived in sync.
 pub fn is_toggle_ok(int_st: u8) -> bool {
     (int_st & RB_UIS_TOG_OK) != 0
 }
 
-// Sets the transmit response bits.
-// Preserves all other control bits.
-// Returns the updated control value.
+// The transmit response bits are replaced while all other control bits are preserved,
+// and the updated control value is returned.
 pub fn set_tx_response(ctrl: u8, resp: u8) -> u8 {
     (ctrl & !MASK_UEP_T_RES) | (resp & MASK_UEP_T_RES)
 }
 
-// Clears transmit toggle and sets response.
-// Preserves all other control bits.
-// Returns the updated control value.
+// The transmit toggle is cleared and the response bits are replaced,
+// while all other control bits are preserved.
 pub fn clear_tx_tog_and_set(ctrl: u8, resp: u8) -> u8 {
     (ctrl & !(RB_UEP_T_TOG | MASK_UEP_T_RES)) | (resp & MASK_UEP_T_RES)
 }
 
-// Clears receive toggle and sets response.
-// Preserves all other control bits.
-// Returns the updated control value.
+// The receive toggle is cleared and the response bits are replaced,
+// while all other control bits are preserved.
 pub fn clear_rx_tog_and_set(ctrl: u8, resp: u8) -> u8 {
     (ctrl & !(RB_UEP_R_TOG | MASK_UEP_R_RES)) | (resp & MASK_UEP_R_RES)
 }
 
-// Reports transmit halt status.
-// Checks toggle and response bits.
-// Returns true for the STALL pattern.
+// True is reported for transmit halt status, which is the STALL pattern
+// with the toggle bit clear.
 pub fn is_tx_halted(ctrl: u8) -> bool {
     (ctrl & (RB_UEP_T_TOG | MASK_UEP_T_RES)) == UEP_T_RES_STALL
 }
 
-// Reports receive halt status.
-// Checks toggle and response bits.
-// Returns true for the STALL pattern.
+// True is reported for receive halt status, which is the STALL pattern
+// with the toggle bit clear.
 pub fn is_rx_halted(ctrl: u8) -> bool {
     (ctrl & (RB_UEP_R_TOG | MASK_UEP_R_RES)) == UEP_R_RES_STALL
 }
 
-// Decodes CLEAR_FEATURE endpoint address.
-// Matches the low byte of wIndex.
-// Returns none for unsupported addresses.
+// A CLEAR_FEATURE endpoint address is decoded by matching the low byte of wIndex,
+// with none returned for unsupported addresses.
 pub fn decode_clear_feature(w_index: u16) -> Option<(Endpoint, EpDir)> {
     match (w_index & 0xFF) as u8 {
         0x83 => Some((Endpoint::Ep3, EpDir::In)),
@@ -186,8 +171,8 @@ pub fn decode_strict_endpoint(w_index: u16) -> Option<(Endpoint, EpDir)> {
     decode_clear_feature(w_index)
 }
 
-// Interrupt event.
-// Has transfer, reset, suspend, and other variants.
+// An interrupt event, covering transfer, reset, and suspend,
+// with any other flag combination carried in the last variant.
 #[cfg(not(test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntEvent {
@@ -197,9 +182,8 @@ pub enum IntEvent {
     Other(u8),
 }
 
-// Initializes the USB device registers.
-// Programs modes, DMA, control, and interrupts.
-// Preserves the hardware write order.
+// The USB device registers are initialised with the given endpoint DMA addresses,
+// programming the modes, endpoints, control values, and interrupts in hardware order.
 #[cfg(not(test))]
 pub fn device_init(ep0_dma: u16, ep1_dma: u16, ep2_dma: u16, ep3_dma: u16) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -274,9 +258,8 @@ pub fn device_init(ep0_dma: u16, ep1_dma: u16, ep2_dma: u16, ep3_dma: u16) {
         });
     }
     unsafe { usb.int_fg().write_with_zero(|w| w.bits(0xFF)); }
-    // Notes an SVD mismatch for the pull-down disable bit.
-    // Datasheet marks the bit read-write.
-    // SVD marks the bit read-only.
+    // The pull-down disable bit is written directly because the datasheet marks it
+    // read-write while the SVD marks it read-only.
     unsafe {
         usb.udev_ctrl__uhost_ctrl().write_with_zero(|w| {
             w.bits(RB_UD_PD_DIS);
@@ -292,9 +275,8 @@ pub fn device_init(ep0_dma: u16, ep1_dma: u16, ep2_dma: u16, ep3_dma: u16) {
     }
 }
 
-// Reads the pending interrupt flags.
-// Checks flags in transfer, reset, and suspend order.
-// Returns the matching event variant.
+// The pending interrupt flags are read in transfer, reset, and suspend order,
+// and the matching event variant is returned.
 #[cfg(not(test))]
 pub fn read_int_flags() -> IntEvent {
     let usb = unsafe { peripherals::USB::steal() };
@@ -310,8 +292,7 @@ pub fn read_int_flags() -> IntEvent {
     }
 }
 
-// Clears unhandled interrupt flags.
-// Writes the given bits.
+// Unhandled interrupt flags are cleared by writing the given bits.
 #[cfg(not(test))]
 pub fn clear_other_flags(bits: u8) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -320,16 +301,14 @@ pub fn clear_other_flags(bits: u8) {
     }
 }
 
-// Clears the transfer interrupt flag.
-// Writes the transfer bit.
+// The transfer interrupt flag is cleared by writing its bit.
 #[cfg(not(test))]
 pub fn clear_transfer_flag() {
     let usb = unsafe { peripherals::USB::steal() };
     unsafe { usb.int_fg().write_with_zero(|w| w.uif_transfer().set_bit()); }
 }
 
-// Clears the bus reset interrupt flag.
-// Writes the reset bit.
+// The bus-reset interrupt flag is cleared by writing its bit.
 #[cfg(not(test))]
 pub fn clear_reset_flag() {
     let usb = unsafe { peripherals::USB::steal() };
@@ -339,41 +318,35 @@ pub fn clear_reset_flag() {
     }
 }
 
-// Clears the suspend interrupt flag.
-// Writes the suspend bit.
+// The suspend interrupt flag is cleared by writing its bit.
 #[cfg(not(test))]
 pub fn clear_suspend_flag() {
     let usb = unsafe { peripherals::USB::steal() };
     unsafe { usb.int_fg().write_with_zero(|w| w.uif_suspend().set_bit()); }
 }
 
-// Reads the interrupt status byte.
-// Returns the raw status bits.
+// The interrupt status byte is read and returned as raw status bits.
 #[cfg(not(test))]
 pub fn read_int_status() -> u8 {
     let usb = unsafe { peripherals::USB::steal() };
     usb.int_st().read().bits()
 }
 
-// Reads the receive length byte.
-// Returns the packet length.
+// The receive-length byte is read and returned as the packet length.
 #[cfg(not(test))]
 pub fn read_rx_len() -> u8 {
     let usb = unsafe { peripherals::USB::steal() };
     usb.rx_len().read().bits()
 }
 
-// Reports bus suspend state.
-// Checks the suspend status bit.
-// Returns true when the bus suspends.
+// True is reported when the suspend status bit shows that the bus is suspended.
 #[cfg(not(test))]
 pub fn bus_suspended() -> bool {
     let usb = unsafe { peripherals::USB::steal() };
     usb.mis_st().read().ums_suspend().bit_is_set()
 }
 
-// Sets the transmit length.
-// Writes the length register.
+// The transmit length for the given endpoint is written to its length register.
 #[cfg(not(test))]
 pub fn set_tx_len(ep: Endpoint, len: u8) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -396,8 +369,7 @@ pub fn set_tx_len(ep: Endpoint, len: u8) {
     }
 }
 
-// Flips the transmit toggle bit.
-// Uses a single modify step.
+// The transmit toggle bit for the given endpoint is flipped in one modify step.
 #[cfg(not(test))]
 pub fn toggle_tx(ep: Endpoint) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -442,8 +414,7 @@ pub fn toggle_tx(ep: Endpoint) {
     }
 }
 
-// Flips the receive toggle bit.
-// Uses a single modify step.
+// The receive toggle bit for the given endpoint is flipped in one modify step.
 #[cfg(not(test))]
 pub fn toggle_rx(ep: Endpoint) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -488,9 +459,8 @@ pub fn toggle_rx(ep: Endpoint) {
     }
 }
 
-// Completes an IN transfer.
-// Flips the transmit toggle.
-// Arms NAK in a second modify step.
+// An IN transfer on the given endpoint is completed by flipping its transmit toggle
+// and then arming NAK in a second modify step.
 #[cfg(not(test))]
 pub fn finish_in(ep: Endpoint) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -560,9 +530,8 @@ pub fn finish_in(ep: Endpoint) {
     }
 }
 
-// Starts an IN transfer.
-// Writes the transmit length.
-// Arms ACK in a modify step.
+// An IN transfer on the given endpoint is started by writing its transmit length
+// and then arming ACK in a modify step.
 #[cfg(not(test))]
 pub fn start_in(ep: Endpoint, len: u8) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -610,9 +579,8 @@ pub fn start_in(ep: Endpoint, len: u8) {
     }
 }
 
-// Sets endpoint halt.
-// Clears the toggle bit.
-// Arms STALL response.
+// The given endpoint direction is halted by clearing its toggle bit
+// and arming the STALL response.
 #[cfg(not(test))]
 pub fn set_halt(ep: Endpoint, dir: EpDir) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -690,9 +658,8 @@ pub fn set_halt(ep: Endpoint, dir: EpDir) {
     }
 }
 
-// Clears endpoint halt.
-// Clears the toggle bit.
-// Arms ACK or NAK response.
+// The halt on the given endpoint direction is cleared by clearing its toggle bit,
+// arming ACK for OUT directions and NAK for IN directions.
 #[cfg(not(test))]
 pub fn clear_halt(ep: Endpoint, dir: EpDir) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -770,9 +737,8 @@ pub fn clear_halt(ep: Endpoint, dir: EpDir) {
     }
 }
 
-// Reports endpoint halt status.
-// Reads the control register.
-// Checks the STALL pattern.
+// True is reported when the given endpoint direction is halted,
+// as determined by reading its control register and checking the STALL pattern.
 #[cfg(not(test))]
 pub fn is_halted(ep: Endpoint, dir: EpDir) -> bool {
     let usb = unsafe { peripherals::USB::steal() };
@@ -820,8 +786,8 @@ pub fn is_halted(ep: Endpoint, dir: EpDir) -> bool {
     }
 }
 
-// Resets the device address and endpoints.
-// Clears address and control registers.
+// The device address is reset to zero and the endpoint control registers
+// are returned to their ACK and NAK defaults.
 #[cfg(not(test))]
 pub fn reset_device() {
     let usb = unsafe { peripherals::USB::steal() };
@@ -848,8 +814,8 @@ pub fn reset_device() {
     }
 }
 
-// Prepares endpoint zero for setup.
-// Resets toggles and arms ACK and NAK.
+// Endpoint zero is prepared for a setup packet by setting both toggle bits
+// and arming ACK for reception with NAK for transmission.
 #[cfg(not(test))]
 pub fn ep0_setup_entry() {
     let usb = unsafe { peripherals::USB::steal() };
@@ -862,8 +828,8 @@ pub fn ep0_setup_entry() {
     }
 }
 
-// Stalls endpoint zero.
-// Arms STALL on both directions.
+// Endpoint zero is stalled by arming STALL on both directions
+// with both toggle bits set.
 #[cfg(not(test))]
 pub fn ep0_stall() {
     let usb = unsafe { peripherals::USB::steal() };
@@ -876,17 +842,16 @@ pub fn ep0_stall() {
     }
 }
 
-// Arms ACK and NAK on endpoint zero.
-// Uses a plain write step.
+// Endpoint zero is armed with ACK for reception and NAK for transmission
+// through a plain register write.
 #[cfg(not(test))]
 pub fn ep0_set_ack_nak() {
     let usb = unsafe { peripherals::USB::steal() };
     unsafe { usb.uep0_ctrl().write(|w| w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK)); }
 }
 
-// Sends control data on endpoint zero.
-// Writes the transmit length.
-// Arms ACK on both directions.
+// Control data of the given length is sent on endpoint zero,
+// arming ACK on both directions with both toggle bits set.
 #[cfg(not(test))]
 pub fn ep0_data_ack(len: u8) {
     let usb = unsafe { peripherals::USB::steal() };
@@ -900,8 +865,7 @@ pub fn ep0_data_ack(len: u8) {
     }
 }
 
-// Applies the device address.
-// Preserves the general-purpose bit.
+// The device address is applied while preserving the general-purpose bit.
 #[cfg(not(test))]
 pub fn set_device_address(addr: u8) {
     let usb = unsafe { peripherals::USB::steal() };

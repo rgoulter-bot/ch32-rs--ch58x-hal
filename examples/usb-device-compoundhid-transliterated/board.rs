@@ -1,21 +1,28 @@
-// USB descriptors and board constants.
-// Values match the WCH EVT C source.
-// Descriptors use explicit byte layout.
+// USB descriptors and board constants for this example.
+// The descriptor bytes follow the layouts used by the WCH EVT C source,
+// so the host sees the same device, configuration, and HID report data.
 
-// Control endpoint zero max packet size.
-// Matches the bMaxPacketSize0 field.
+// Endpoint zero can carry at most 64 bytes per packet,
+// which matches the bMaxPacketSize0 field in the device descriptor.
 pub const EP0_SIZE: u8 = 0x40;
 
-// Number of HID interfaces.
-// Covers keyboard and mouse.
+// The composite device exposes two HID interfaces,
+// with one interface for the keyboard and one for the mouse.
 pub const INTERFACE_COUNT: u8 = 2;
 
-// Highest interface index.
-// Equals count minus one.
+// The highest interface index is one, since interface numbering starts at zero.
 pub const INTERFACE_MAX_INDEX: u8 = INTERFACE_COUNT - 1;
 
-// Device descriptor.
-// Follows the USB device descriptor layout.
+// The demo presses the left mouse button, so this value carries
+// the button byte for a pressed left button in the mouse report.
+pub const DEMO_MOUSE_LEFT_CLICK: u8 = 0x01;
+
+// The demo types the letters w, c, and h in sequence, so this array holds
+// the HID keycodes for those three letters in typing order.
+pub const DEMO_KEYCODES_WCH: [u8; 3] = [0x1A, 0x06, 0x0B];
+
+// The device descriptor identifies the device class, vendor, and product,
+// and it reports the endpoint-zero packet size to the host.
 #[rustfmt::skip]
 pub const DEV_DESCR: [u8; 18] = [
     0x12, 0x01, // bLength, bDescriptorType.
@@ -27,8 +34,8 @@ pub const DEV_DESCR: [u8; 18] = [
     0x01, 0x02, 0x00, 0x01, // Manufacturer, product, serial, configurations.
 ];
 
-// Configuration descriptor.
-// Holds configuration, interface, HID, and endpoint descriptors.
+// The configuration descriptor bundles the configuration, interface, HID,
+// and endpoint descriptors that the host reads as one block.
 #[rustfmt::skip]
 pub const CFG_DESCR: [u8; 59] = [
     0x09, 0x02, 0x3b, 0x00, 0x02, 0x01, 0x00, 0xA0, 0x32, // Configuration descriptor.
@@ -40,8 +47,8 @@ pub const CFG_DESCR: [u8; 59] = [
     0x07, 0x05, 0x82, 0x03, 0x04, 0x00, 0x0a, // Endpoint descriptor.
 ];
 
-// Device qualifier descriptor.
-// Follows the USB qualifier layout.
+// The device qualifier descriptor reports how the device would behave
+// at the other USB speed.
 #[rustfmt::skip]
 pub const QUAL_DESCR: [u8; 10] = [
     0x0A, 0x06, // bLength, bDescriptorType.
@@ -50,16 +57,15 @@ pub const QUAL_DESCR: [u8; 10] = [
     0x01, 0x00, // Configurations, reserved.
 ];
 
-// Language ID string descriptor.
-// Holds one LANGID value.
+// The language-ID string descriptor reports the single LANGID
+// that the string descriptors use.
 #[rustfmt::skip]
 pub const LANG_DESCR: [u8; 4] = [
     0x04, 0x03, // bLength, bDescriptorType.
     0x09, 0x04, // wLANGID.
 ];
 
-// Manufacturer string descriptor.
-// Holds UTF-16LE characters.
+// The manufacturer string descriptor carries the UTF-16LE text "wch.cn".
 #[rustfmt::skip]
 pub const MANUF_DESCR: [u8; 14] = [
     0x0E, 0x03, // bLength, bDescriptorType.
@@ -67,8 +73,7 @@ pub const MANUF_DESCR: [u8; 14] = [
     b'.', 0, b'c', 0, b'n', 0, // UTF-16LE characters.
 ];
 
-// Product string descriptor.
-// Holds UTF-16LE characters.
+// The product string descriptor carries the UTF-16LE text "CH58x".
 #[rustfmt::skip]
 pub const PROD_DESCR: [u8; 12] = [
     0x0C, 0x03, // bLength, bDescriptorType.

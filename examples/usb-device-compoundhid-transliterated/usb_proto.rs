@@ -1,6 +1,7 @@
-// USB setup parsing and descriptor streaming.
-// Resolution covers device, configuration, HID, report, string, qualifier, and other-speed descriptors.
-// HID state holds idle and protocol values per interface.
+// USB setup parsing and descriptor streaming for this example.
+// Resolution covers the device, configuration, HID, report, string, qualifier,
+// and other-speed descriptors, while the HID state holds the idle and protocol values
+// for each interface.
 
 #[cfg(test)]
 #[path = "board.rs"]
@@ -9,8 +10,7 @@ pub mod board;
 #[cfg(not(test))]
 use crate::board;
 
-// USB standard request codes.
-// Values match the WCH EVT C source.
+// Standard USB request codes, with the values used by the WCH EVT C source.
 pub const USB_GET_STATUS: u8 = 0x00;
 pub const USB_CLEAR_FEATURE: u8 = 0x01;
 pub const USB_SET_FEATURE: u8 = 0x03;
@@ -21,21 +21,18 @@ pub const USB_SET_CONFIGURATION: u8 = 0x09;
 pub const USB_GET_INTERFACE: u8 = 0x0A;
 pub const USB_SET_INTERFACE: u8 = 0x0B;
 
-// USB request type masks and values.
-// Values match the WCH EVT C source.
+// USB request-type masks and values, with the values used by the WCH EVT C source.
 pub const USB_REQ_TYP_MASK: u8 = 0x60;
 pub const USB_REQ_TYP_STANDARD: u8 = 0x00;
 pub const USB_REQ_TYP_CLASS: u8 = 0x20;
 pub const USB_REQ_TYP_VENDOR: u8 = 0x40;
 
-// USB request recipient masks and values.
-// Values match the WCH EVT C source.
+// USB request-recipient masks and values, with the values used by the WCH EVT C source.
 pub const USB_REQ_RECIP_MASK: u8 = 0x1F;
 pub const USB_REQ_RECIP_DEVICE: u8 = 0x00;
 pub const USB_REQ_RECIP_ENDP: u8 = 0x02;
 
-// USB descriptor types.
-// Values match the WCH EVT C source.
+// USB descriptor types, with the values used by the WCH EVT C source.
 pub const USB_DESCR_TYP_DEVICE: u8 = 0x01;
 pub const USB_DESCR_TYP_CONFIG: u8 = 0x02;
 pub const USB_DESCR_TYP_STRING: u8 = 0x03;
@@ -44,16 +41,14 @@ pub const USB_DESCR_TYP_SPEED: u8 = 0x07;
 pub const USB_DESCR_TYP_HID: u8 = 0x21;
 pub const USB_DESCR_TYP_REPORT: u8 = 0x22;
 
-// HID class request codes.
-// Values match the WCH EVT C source.
+// HID class request codes, with the values used by the WCH EVT C source.
 pub const DEF_USB_GET_IDLE: u8 = 0x02;
 pub const DEF_USB_GET_PROTOCOL: u8 = 0x03;
 pub const DEF_USB_SET_REPORT: u8 = 0x09;
 pub const DEF_USB_SET_IDLE: u8 = 0x0A;
 pub const DEF_USB_SET_PROTOCOL: u8 = 0x0B;
 
-// Setup packet with parsed fields.
-// Multi-byte fields use little-endian order.
+// A parsed setup packet, with multi-byte fields in little-endian order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetupPacket {
     pub request_type: u8,
@@ -64,8 +59,7 @@ pub struct SetupPacket {
 }
 
 impl SetupPacket {
-    // Parses a setup packet from buffer.
-    // Reads the first eight bytes.
+    // A setup packet is parsed from the first eight bytes of the given buffer.
     pub fn from_bytes(bytes: &[u8]) -> Self {
         Self {
             request_type: bytes[0],
@@ -76,47 +70,45 @@ impl SetupPacket {
         }
     }
 
-    // Returns the descriptor type from wValue.
-    // Uses the high byte.
+    // The descriptor type is returned from the high byte of wValue.
     pub fn descriptor_type(&self) -> u8 {
         (self.value >> 8) as u8
     }
 
-    // Returns the descriptor index from wValue.
-    // Uses the low byte.
+    // The descriptor index is returned from the low byte of wValue.
     pub fn descriptor_index(&self) -> u8 {
         (self.value & 0xFF) as u8
     }
 
-    // Reports standard request type.
-    // Masks the type bits.
+    // True is reported when the request-type bits select the standard type,
+    // as determined by masking the type bits.
     pub fn is_standard(&self) -> bool {
         (self.request_type & USB_REQ_TYP_MASK) == USB_REQ_TYP_STANDARD
     }
 }
 
-// Clamps requested length to descriptor length.
-// Returns the smaller value.
+// The requested length is clamped to the descriptor length,
+// so the smaller of the two values is returned.
 pub fn clamp_to_descriptor(requested: u16, descriptor_len: u16) -> u16 {
     requested.min(descriptor_len)
 }
 
-// Computes the next control transfer chunk length.
-// Returns the smaller of remaining and endpoint size.
+// The next control-transfer chunk length is computed as the smaller
+// of the remaining byte count and the endpoint-zero packet size.
 pub fn ep0_chunk_len(remaining: u16, ep0_size: u8) -> u8 {
     remaining.min(ep0_size as u16) as u8
 }
 
-// Resolved descriptor with data and length.
-// Flag marks the last interface configured.
+// A resolved descriptor carries its data and length,
+// with the flag set when the mouse report descriptor is served.
 pub struct ResolvedDescriptor {
     pub data: &'static [u8],
     pub len: u8,
     pub marks_ready: bool,
 }
 
-// Resolves a descriptor request.
-// Returns none for unsupported types.
+// A descriptor request is resolved to its data and length,
+// with none returned for unsupported descriptor types.
 pub fn resolve_descriptor(desc_type: u8, desc_index: u8, w_index: u16) -> Option<ResolvedDescriptor> {
     match desc_type {
         USB_DESCR_TYP_DEVICE => Some(ResolvedDescriptor {

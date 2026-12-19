@@ -1,57 +1,57 @@
-// HID report types and echo helper.
-// Layouts match the WCH EVT C source.
-// Helper inverts endpoint buffers.
+// HID report types and the endpoint echo helper for this example.
+// The report layouts follow the WCH EVT C source, and the helper inverts
+// received endpoint bytes back into the transmit buffer.
 
-// Keyboard report with eight bytes.
-// Byte two holds the key code.
+// A keyboard report holds the eight input bytes sent to the host,
+// with the third byte carrying the keycode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyboardReport {
     bytes: [u8; 8],
 }
 
 impl KeyboardReport {
-    // Creates a zeroed report.
+    // A zeroed report is created with all bytes cleared.
     pub const fn new() -> Self {
         Self { bytes: [0; 8] }
     }
 
-    // Sets the key code.
+    // The given keycode is stored in the keycode byte of the report.
     pub fn set_key(&mut self, key: u8) {
         self.bytes[2] = key;
     }
 
-    // Returns the report bytes.
+    // The raw report bytes are returned for copying into the endpoint buffer.
     pub fn as_bytes(&self) -> &[u8; 8] {
         &self.bytes
     }
 }
 
-// Mouse report with four bytes.
-// Byte zero holds the button state.
+// A mouse report holds the four input bytes sent to the host,
+// with the first byte carrying the button state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MouseReport {
     bytes: [u8; 4],
 }
 
 impl MouseReport {
-    // Creates a zeroed report.
+    // A zeroed report is created with all bytes cleared.
     pub const fn new() -> Self {
         Self { bytes: [0; 4] }
     }
 
-    // Sets the button state.
+    // The given button state is stored in the button byte of the report.
     pub fn set_buttons(&mut self, buttons: u8) {
         self.bytes[0] = buttons;
     }
 
-    // Returns the report bytes.
+    // The raw report bytes are returned for copying into the endpoint buffer.
     pub fn as_bytes(&self) -> &[u8; 4] {
         &self.bytes
     }
 }
 
-// Inverts source bytes into destination.
-// Caller ensures destination length covers source length.
+// Each source byte is bitwise-inverted into the destination buffer.
+// The caller must guarantee that the destination is at least as long as the source.
 pub fn invert_echo(dst: &mut [u8], src: &[u8]) {
     assert!(dst.len() >= src.len());
     for (d, s) in dst.iter_mut().zip(src.iter()) {
