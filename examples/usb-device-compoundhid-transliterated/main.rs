@@ -562,7 +562,8 @@ fn dev_ep4_in_deal(l: u8) {
     hw::start_in(hw::Endpoint::Ep4, l);
 }
 
-// C: DevEP1_OUT_Deal
+// Endpoint-one OUT data of the given length is echoed back inverted
+// and sent with an IN transfer.
 fn dev_ep1_out_deal(l: u8) {
     let len = l as usize;
     let buf = unsafe { EP1_DATABUF.as_mut_slice() };
@@ -571,7 +572,8 @@ fn dev_ep1_out_deal(l: u8) {
     dev_ep1_in_deal(l);
 }
 
-// C: DevEP2_OUT_Deal
+// Endpoint-two OUT data of the given length is echoed back inverted
+// and sent with an IN transfer.
 fn dev_ep2_out_deal(l: u8) {
     let len = l as usize;
     let buf = unsafe { EP2_DATABUF.as_mut_slice() };
@@ -580,7 +582,8 @@ fn dev_ep2_out_deal(l: u8) {
     dev_ep2_in_deal(l);
 }
 
-// C: DevEP3_OUT_Deal
+// Endpoint-three OUT data of the given length is echoed back inverted
+// and sent with an IN transfer.
 fn dev_ep3_out_deal(l: u8) {
     let len = l as usize;
     let buf = unsafe { EP3_DATABUF.as_mut_slice() };
@@ -589,7 +592,8 @@ fn dev_ep3_out_deal(l: u8) {
     dev_ep3_in_deal(l);
 }
 
-// C: DevEP4_OUT_Deal
+// Endpoint-four OUT data of the given length is echoed back inverted
+// and sent with an IN transfer.
 fn dev_ep4_out_deal(l: u8) {
     // Endpoint four has no dedicated RAM and instead shares endpoint zero's buffer,
     // with its OUT section at offset 64 and its IN section at offset 128.
