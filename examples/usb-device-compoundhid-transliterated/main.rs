@@ -667,3 +667,15 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
 
     loop {}
 }
+
+// The ch58x 0.4.0 PAC puts its interrupt table in .rodata.
+// Qingke RT 0.5 expects IRQs 16 through 35 immediately after its core vectors,
+//  so supply those entries here until the PAC provides the expected layout.
+core::arch::global_asm!(
+    r#".pushsection .vector_table.external_interrupts, "a", @progbits"#,
+    ".balign 4",
+    ".word TMR0, GPIOA, GPIOB, SPI0, BLEB, BLEL, USB, USB2",
+    ".word TMR1, TMR2, UART0, UART1, RTC, ADC, I2C, PWMX",
+    ".word TMR3, UART2, UART3, WDOG_BAT",
+    ".popsection",
+);
