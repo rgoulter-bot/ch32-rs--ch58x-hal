@@ -68,7 +68,7 @@ fn main() -> ! {
     }
     // Enable UART interrupt flags
     uart1.ier().modify(|_, w| w.recv_rdy().bit(true).line_stat().bit(true));
-    uart1.mcr().modify(|_, w| w.out2__rb_mcr_int_oe().bit(true));
+    uart1.mcr().modify(|_, w| w.out2__mcr_int_oe().bit(true));
 
     let uart = Uart::new(uart1, p.PA9, p.PA8, Default::default()).unwrap();
 

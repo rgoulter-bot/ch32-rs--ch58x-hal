@@ -257,30 +257,30 @@ fn USB_DeviceInit() {
             w.uep1_tx_en().set_bit()
         });
         // Endpoint 2 OUT+IN, Endpoint 3 OUT+IN
-        usb.uep2_3_mod__r8_uh_ep_mod().write_with_zero(|w| {
-            w.uep2_rx_en__rb_uh_ep_rx_en().set_bit();
+        usb.uep2_3_mod__uh_ep_mod().write_with_zero(|w| {
+            w.uep2_rx_en__uh_ep_rx_en().set_bit();
             w.uep2_tx_en().set_bit();
             w.uep3_rx_en().set_bit();
-            w.uep3_tx_en__rb_uh_ep_tx_en().set_bit()
+            w.uep3_tx_en__uh_ep_tx_en().set_bit()
         });
 
         usb.uep0_dma().write_with_zero(|w| w.uep0_dma().bits((addr_of!(EP0_Databuf) as *const _ as u32) as u16));
         usb.uep1_dma().write_with_zero(|w| w.uep1_dma().bits((addr_of!(EP1_Databuf) as *const _ as u32) as u16));
-        usb.uep2_dma__r16_uh_rx_dma().write_with_zero(|w| w.uep2_dma().bits((addr_of!(EP2_Databuf) as *const _ as u32) as u16));
-        usb.uep3_dma__r16_uh_tx_dma().write_with_zero(|w| w.uep3_dma().bits((addr_of!(EP3_Databuf) as *const _ as u32) as u16));
+        usb.uep2_dma__uh_rx_dma().write_with_zero(|w| w.uep2_dma().bits((addr_of!(EP2_Databuf) as *const _ as u32) as u16));
+        usb.uep3_dma__uh_tx_dma().write_with_zero(|w| w.uep3_dma().bits((addr_of!(EP3_Databuf) as *const _ as u32) as u16));
 
         usb.uep0_ctrl().write_with_zero(|w| {
             w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK)
         });
-        usb.uep1_ctrl__r8_uh_setup().write_with_zero(|w| {
+        usb.uep1_ctrl__uh_setup().write_with_zero(|w| {
             w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK);
             w.uep_auto_tog().set_bit()
         });
         usb.uep2_ctrl_r8_uh_rx_ctrl().write_with_zero(|w| {
             w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK);
-            w.uep_auto_tog__rb_uh_r_auto_tog().set_bit()
+            w.uep_auto_tog__uh_r_auto_tog().set_bit()
         });
-        usb.uep3_ctrl__r8_uh_tx_ctrl().write_with_zero(|w| {
+        usb.uep3_ctrl__uh_tx_ctrl().write_with_zero(|w| {
             w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK);
             w.uep_auto_tog_rb_uh_t_auto_tog().set_bit()
         });
@@ -307,14 +307,14 @@ fn USB_DeviceInit() {
         usb.int_fg().write_with_zero(|w| w.bits(0xFF)); // Clear interrupt flag
 
         // SVD BUG?: RB_UD_PD_DIS is RW in Datasheet, but RO in SVD
-        usb.udev_ctrl__r8_uhost_ctrl().write_with_zero(|w| {
+        usb.udev_ctrl__uhost_ctrl().write_with_zero(|w| {
             w.bits(RB_UD_PD_DIS);
-            w.ud_port_en__rb_uh_port_en().set_bit()
+            w.ud_port_en__uh_port_en().set_bit()
         }); // Allow USB ports
 
         usb.int_en().write_with_zero(|w| {
             w.uie_suspend().set_bit();
-            w.uie_bus_rst__rb_uie_detect().set_bit();
+            w.uie_bus_rst__uie_detect().set_bit();
             w.uie_transfer().set_bit()
         });
     }
@@ -385,8 +385,8 @@ fn USB_DevTransProcess() {
                     (UIS_TOKEN_OUT, 1) => {
                         if int_st.uis_tog_ok().bit_is_set() {
                             // Discard out-of-sync packets
-                            usb.uep1_ctrl__r8_uh_setup().modify(|r, w| {
-                                w.uep_r_tog__rb_uh_pre_pid_en().bit(r.uep_r_tog__rb_uh_pre_pid_en().bit() ^ true)
+                            usb.uep1_ctrl__uh_setup().modify(|r, w| {
+                                w.uep_r_tog__uh_pre_pid_en().bit(r.uep_r_tog__uh_pre_pid_en().bit() ^ true)
                             });
                             len = usb.rx_len().read().bits();
                             // DevEP1_OUT_Deal(len); // TODO
@@ -394,10 +394,10 @@ fn USB_DevTransProcess() {
                     }
 
                     (UIS_TOKEN_IN, 1) => {
-                        usb.uep1_ctrl__r8_uh_setup().modify(|r, w| {
-                            w.uep_t_tog__rb_uh_sof_en().bit(r.uep_t_tog__rb_uh_sof_en().bit() ^ true)
+                        usb.uep1_ctrl__uh_setup().modify(|r, w| {
+                            w.uep_t_tog__uh_sof_en().bit(r.uep_t_tog__uh_sof_en().bit() ^ true)
                         });
-                        usb.uep1_ctrl__r8_uh_setup().modify(|r, w| {
+                        usb.uep1_ctrl__uh_setup().modify(|r, w| {
                             w.bits((r.bits() & !MASK_UEP_T_RES) | UEP_T_RES_NAK)
                         });
                     }
@@ -406,7 +406,7 @@ fn USB_DevTransProcess() {
                         if int_st.uis_tog_ok().bit_is_set() {
                             // Discard out-of-sync packets
                             usb.uep2_ctrl_r8_uh_rx_ctrl().modify(|r, w| {  
-                                w.uep_r_tog__rb_uh_r_tog().bit(r.uep_r_tog__rb_uh_r_tog().bit() ^ true)
+                                w.uep_r_tog__uh_r_tog().bit(r.uep_r_tog__uh_r_tog().bit() ^ true)
                             });
                             len = usb.rx_len().read().bits();
                             // DevEP2_OUT_Deal(len); // TODO
@@ -425,7 +425,7 @@ fn USB_DevTransProcess() {
                     (UIS_TOKEN_OUT, 3) => {
                         if int_st.uis_tog_ok().bit_is_set() {
                             // Discard out-of-sync packets
-                            usb.uep3_ctrl__r8_uh_tx_ctrl().modify(|r, w| {
+                            usb.uep3_ctrl__uh_tx_ctrl().modify(|r, w| {
                                 w.uep_r_tog().bit(r.uep_r_tog().bit() ^ true)
                             });
                             len = usb.rx_len().read().bits();
@@ -434,10 +434,10 @@ fn USB_DevTransProcess() {
                     }
 
                     (UIS_TOKEN_IN, 3) => {
-                        usb.uep3_ctrl__r8_uh_tx_ctrl().modify(|r, w| {
+                        usb.uep3_ctrl__uh_tx_ctrl().modify(|r, w| {
                             w.uep_t_tog_rb_uh_t_tog().bit(r.uep_t_tog_rb_uh_t_tog().bit() ^ true)
                         });
-                        usb.uep3_ctrl__r8_uh_tx_ctrl().modify(|r, w| {
+                        usb.uep3_ctrl__uh_tx_ctrl().modify(|r, w| {
                             w.bits((r.bits() & !MASK_UEP_T_RES) | UEP_T_RES_NAK)
                         });
                     }
@@ -637,12 +637,12 @@ fn USB_DevTransProcess() {
                                 // endpoints
                                 match (pSetupReqPak.wIndex) & 0xff {
                                     0x83 => {
-                                        usb.uep3_ctrl__r8_uh_tx_ctrl().modify(|r, w| {
+                                        usb.uep3_ctrl__uh_tx_ctrl().modify(|r, w| {
                                             w.bits(r.bits() & !(RB_UEP_T_TOG | MASK_UEP_T_RES) | UEP_T_RES_NAK)
                                         });
                                     }
                                     0x03 => {
-                                        usb.uep3_ctrl__r8_uh_tx_ctrl().modify(|r, w| {
+                                        usb.uep3_ctrl__uh_tx_ctrl().modify(|r, w| {
                                             w.bits(r.bits() & !(RB_UEP_R_TOG | MASK_UEP_R_RES) | UEP_R_RES_ACK)
                                         });
                                     }
@@ -657,12 +657,12 @@ fn USB_DevTransProcess() {
                                         });
                                     }
                                     0x81 => {
-                                        usb.uep1_ctrl__r8_uh_setup().modify(|r, w| {
+                                        usb.uep1_ctrl__uh_setup().modify(|r, w| {
                                             w.bits(r.bits() & !(RB_UEP_T_TOG | MASK_UEP_T_RES) | UEP_T_RES_NAK)
                                         });
                                     }
                                     0x01 => {
-                                        usb.uep1_ctrl__r8_uh_setup().modify(|r, w| {
+                                        usb.uep1_ctrl__uh_setup().modify(|r, w| {
                                             w.bits(r.bits() & !(RB_UEP_R_TOG | MASK_UEP_R_RES) | UEP_R_RES_ACK)
                                         });
                                     }
@@ -684,12 +684,12 @@ fn USB_DevTransProcess() {
                                 /* endpoints */
                                 match pSetupReqPak.wIndex {
                                     0x83 => {
-                                        usb.uep3_ctrl__r8_uh_tx_ctrl().modify(|r, w| {
+                                        usb.uep3_ctrl__uh_tx_ctrl().modify(|r, w| {
                                             w.bits(r.bits() & !(RB_UEP_T_TOG | MASK_UEP_T_RES) | UEP_T_RES_STALL)
                                         });
                                     }
                                     0x03 => {
-                                        usb.uep3_ctrl__r8_uh_tx_ctrl().modify(|r, w| {
+                                        usb.uep3_ctrl__uh_tx_ctrl().modify(|r, w| {
                                             w.bits(r.bits() & !(RB_UEP_R_TOG | MASK_UEP_R_RES) | UEP_R_RES_STALL)
                                         });
                                     }
@@ -704,12 +704,12 @@ fn USB_DevTransProcess() {
                                         });
                                     }
                                     0x81 => {
-                                        usb.uep1_ctrl__r8_uh_setup().modify(|r, w| {
+                                        usb.uep1_ctrl__uh_setup().modify(|r, w| {
                                             w.bits(r.bits() & !(RB_UEP_T_TOG | MASK_UEP_T_RES) | UEP_T_RES_STALL)
                                         });
                                     }
                                     0x01 => {
-                                        usb.uep1_ctrl__r8_uh_setup().modify(|r, w| {
+                                        usb.uep1_ctrl__uh_setup().modify(|r, w| {
                                             w.bits(r.bits() & !(RB_UEP_R_TOG | MASK_UEP_R_RES) | UEP_R_RES_STALL)
                                         });
                                     }
@@ -742,13 +742,13 @@ fn USB_DevTransProcess() {
                                 EP0_Databuf.0[0] = 0x00;
                                 match pSetupReqPak.wIndex {
                                     0x83 => {
-                                        if (usb.uep3_ctrl__r8_uh_tx_ctrl().read().bits() & (RB_UEP_T_TOG | MASK_UEP_T_RES)) == UEP_T_RES_STALL {
+                                        if (usb.uep3_ctrl__uh_tx_ctrl().read().bits() & (RB_UEP_T_TOG | MASK_UEP_T_RES)) == UEP_T_RES_STALL {
                                             EP0_Databuf.0[0] = 0x01;
                                         }
                                     }
 
                                     0x03 => {
-                                        if (usb.uep3_ctrl__r8_uh_tx_ctrl().read().bits() & (RB_UEP_R_TOG | MASK_UEP_R_RES)) == UEP_R_RES_STALL {
+                                        if (usb.uep3_ctrl__uh_tx_ctrl().read().bits() & (RB_UEP_R_TOG | MASK_UEP_R_RES)) == UEP_R_RES_STALL {
                                             EP0_Databuf.0[0] = 0x01;
                                         }
                                     }
@@ -766,13 +766,13 @@ fn USB_DevTransProcess() {
                                     }
 
                                     0x81 => {
-                                        if (usb.uep1_ctrl__r8_uh_setup().read().bits() & (RB_UEP_T_TOG | MASK_UEP_T_RES)) == UEP_T_RES_STALL {
+                                        if (usb.uep1_ctrl__uh_setup().read().bits() & (RB_UEP_T_TOG | MASK_UEP_T_RES)) == UEP_T_RES_STALL {
                                             EP0_Databuf.0[0] = 0x01;
                                         }
                                     }
 
                                     0x01 => {
-                                        if (usb.uep1_ctrl__r8_uh_setup().read().bits() & (RB_UEP_R_TOG | MASK_UEP_R_RES)) == UEP_R_RES_STALL {
+                                        if (usb.uep1_ctrl__uh_setup().read().bits() & (RB_UEP_R_TOG | MASK_UEP_R_RES)) == UEP_R_RES_STALL {
                                             EP0_Databuf.0[0] = 0x01;
                                         }
                                     }
@@ -825,21 +825,21 @@ fn USB_DevTransProcess() {
 
                 usb.int_fg().write_with_zero(|w| w.uif_transfer().set_bit());
             }
-        } else if int_fg.uif_bus_rst__rb_uif_detect().bit_is_set() {
+        } else if int_fg.uif_bus_rst__uif_detect().bit_is_set() {
             usb.dev_ad().write(|w| w.bits(0));
             usb.uep0_ctrl().write_with_zero(|w| {
                w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK)
             });
-            usb.uep1_ctrl__r8_uh_setup().write_with_zero(|w| {
+            usb.uep1_ctrl__uh_setup().write_with_zero(|w| {
                 w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK)
             });
             usb.uep2_ctrl_r8_uh_rx_ctrl().write_with_zero(|w| {
                 w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK)
             });
-            usb.uep3_ctrl__r8_uh_tx_ctrl().write_with_zero(|w| {
+            usb.uep3_ctrl__uh_tx_ctrl().write_with_zero(|w| {
                 w.bits(UEP_R_RES_ACK | UEP_T_RES_NAK)
             });
-            usb.int_fg().write_with_zero(|w| w.uif_bus_rst__rb_uif_detect().set_bit());
+            usb.int_fg().write_with_zero(|w| w.uif_bus_rst__uif_detect().set_bit());
         } else if int_fg.uif_suspend().bit_is_set() {
             if usb.mis_st().read().ums_suspend().bit_is_set() {
                 // suspend
@@ -875,7 +875,7 @@ fn DevEP1_IN_Deal(l: u8) {
     unsafe {
         let usb = peripherals::USB::steal();
         usb.uep1_t_len().write(|w| w.bits(l));
-        usb.uep1_ctrl__r8_uh_setup().modify(|r, w| {
+        usb.uep1_ctrl__uh_setup().modify(|r, w| {
             w.bits((r.bits() & !MASK_UEP_T_RES) | UEP_T_RES_ACK)
         });
     }
