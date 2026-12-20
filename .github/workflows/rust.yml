@@ -1,10 +1,11 @@
 name: Rust
 
 on:
+  workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "rgoulter" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "rgoulter" ]
 
 env:
   CARGO_TERM_COLOR: always
